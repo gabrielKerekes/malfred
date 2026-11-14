@@ -13,7 +13,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.m4a': 'audio/mp4', '.png': 'image/png', '.webp': 'image/webp',
   '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream',
-  '.ktx2': 'image/ktx2', '.json': 'application/json',
+  '.ktx2': 'image/ktx2', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
 };
 const BRAWL_MAX_HUMANS = 14;
 const BRAWL_MIN_FIGHTERS = 6;

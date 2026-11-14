@@ -590,8 +590,8 @@ uniform float uTime; varying vec3 vN; varying vec3 vP;
 void main() {
   float fres = pow(1.0 - abs(vN.z), 2.2);
   float bands = 0.5 + 0.5 * sin(vP.y * 9.0 - uTime * 5.0 + sin(atan(vP.z, vP.x) * 3.0 + uTime * 2.0) * 1.5);
-  vec3 col = vec3(0.45, 1.3, 2.2) * (0.12 + fres * 1.6 + bands * 0.12);
-  gl_FragColor = vec4(col, 0.25 + fres * 0.75);
+  vec3 col = vec3(0.45, 1.3, 2.2) * (0.03 + fres * 1.3 + bands * 0.06);
+  gl_FragColor = vec4(col, 0.05 + fres * 0.8);
 }`;
 
 function buildEffects() {
@@ -958,7 +958,15 @@ function nearestWizard(x, y, maxD) {
   return best;
 }
 
-const nums = []; // floating damage numbers {x, y, h, v, t, me}
+const nums = []; // floating damage numbers {id, x, y, h, v, t, me}
+const NUM_LIFE = 0.9, NUM_MERGE = 0.4;
+// hits landing on the same wizard in quick succession add up into one number
+function addNumber(p, dmg, isMe) {
+  const d = nums.find((n) => n.id === p.id && n.t < NUM_MERGE);
+  if (d) { d.v += dmg; d.t = Math.min(d.t, 0.04); d.x = p.x; d.y = p.y; return; }
+  nums.push({ id: p.id, x: p.x + rand(-8, 8), y: p.y, h: HEAD - 10, v: dmg, t: 0, me: isMe });
+  if (nums.length > 24) nums.shift();
+}
 let myDanger = 0;
 
 function updateWizards(players, roster, myId, dt, now, phase, winner) {
@@ -997,8 +1005,7 @@ function updateLiving(w, p, dt, now, isMe, cheering) {
     w.flash = 1;
     if (dmg >= 2) {
       w.hitT = 0; w.A.hit.reset().play();
-      nums.push({ x: p.x + rand(-8, 8), y: p.y, h: HEAD - 10, v: Math.round(dmg), t: 0, me: isMe });
-      if (nums.length > 40) nums.shift();
+      addNumber(p, dmg, isMe);
     }
   }
   w.hp = p.hp;
@@ -1054,7 +1061,7 @@ function updateLiving(w, p, dt, now, isMe, cheering) {
 
   // material: hit flash, lava burn, low health pulse
   const hf = clamp01(p.hp / p.maxHp);
-  let er = w.flash * 1.6, eg = w.flash * 1.6, eb = w.flash * 1.6;
+  let er = w.flash * 0.9, eg = w.flash * 0.55, eb = w.flash * 0.35;
   if (p.lava) { const pu = 0.5 + 0.3 * Math.sin(now / 45 + p.id); er += 1.3 * pu; eg += 0.35 * pu; eb += 0.05 * pu; }
   else if (hf < 0.5) { const pu = (0.5 - hf) * (0.75 + 0.25 * Math.sin(now / 150)); er += 0.9 * pu; eg += 0.08 * pu; }
   w.mat.emissive.setRGB(er, eg, eb);
@@ -1772,15 +1779,50 @@ function nameLabel(name, isMe) {
 const scr = { x: 0, y: 0 };
 const lag = new Map();
 let vigKey = '', vigGrad = null, dangerGrad = null;
-function drawOverlay(ctx, players, roster, myId, dt, now) {
-  const k = Math.max(0.75, Math.min(1.25, cam.s / (Math.min(W, H) / 900)));
+// name tag + health bar boxes, placed so they don't pile on top of each other
+const tags = [];
+function placeTags(players, roster, myId, k) {
+  tags.length = 0;
   for (const p of players) {
     if (!p.alive) continue;
     const w = wiz.get(p.id), info = roster.get(p.id) || { name: '' };
     const h = (w ? w.h : 0) + HEAD;
     if (!toScreen(p.x, p.y, h, scr)) continue;
     if (scr.x < -60 || scr.x > W + 60 || scr.y < -60 || scr.y > H + 60) continue;
-    const bw = 44 * k, bh = 5 * k, hx = scr.x - bw / 2, hy = scr.y;
+    const me = p.id === myId;
+    const l = info.name ? nameLabel(info.name, me) : null;
+    const bw = 44 * k, lw = l ? l.w * k : 0;
+    const top = (l ? l.h * k + 3 : 0) + (me ? 14 * k : 0); // label (and my marker) above the bar
+    tags.push({ p, me, l, x: scr.x, ax: scr.x, ay: scr.y, y: scr.y, half: Math.max(bw / 2, lw / 2) + 2, top, bot: 5 * k + 2 });
+  }
+  // mine keeps its spot; the rest, nearest the camera first, are nudged up out of the way
+  tags.sort((u, v) => (v.me - u.me) || (v.ay - u.ay));
+  for (let i = 0; i < tags.length; i++) {
+    const t = tags[i];
+    for (let pass = 0; pass < 6; pass++) {
+      let moved = false;
+      for (let j = 0; j < i; j++) {
+        const o = tags[j];
+        if (Math.abs(t.x - o.x) >= t.half + o.half) continue;
+        if (t.y + t.bot <= o.y - o.top || t.y - t.top >= o.y + o.bot) continue;
+        t.y = o.y - o.top - t.bot; moved = true;
+      }
+      if (!moved) break;
+    }
+  }
+}
+
+function drawOverlay(ctx, players, roster, myId, dt, now) {
+  const k = Math.max(0.75, Math.min(1.25, cam.s / (Math.min(W, H) / 900)));
+  placeTags(players, roster, myId, k);
+  // draw back to front so my tag ends up on top
+  for (let i = tags.length - 1; i >= 0; i--) {
+    const t = tags[i], p = t.p;
+    const bw = 44 * k, bh = 5 * k, hx = t.x - bw / 2, hy = t.y;
+    if (t.ay - t.y > 4) { // pushed up: a thin leader back to the wizard
+      ctx.strokeStyle = 'rgba(255,240,220,0.35)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(t.ax, t.ay + bh); ctx.lineTo(t.x, hy + bh + 1); ctx.stroke();
+    }
     const hf = clamp01(p.hp / p.maxHp);
     let lf = lag.get(p.id) ?? hf;
     lf = hf > lf ? hf : Math.max(hf, lf - dt * 0.5);
@@ -1789,26 +1831,35 @@ function drawOverlay(ctx, players, roster, myId, dt, now) {
     ctx.fillStyle = '#ffe6c0'; ctx.fillRect(hx, hy, bw * lf, bh);
     ctx.fillStyle = hf > 0.5 ? '#5fd35f' : hf > 0.25 ? '#f0c43a' : '#ff4a32'; ctx.fillRect(hx, hy, bw * hf, bh);
     ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.fillRect(hx, hy, bw * hf, 1.5);
-    if (info.name) {
-      const l = nameLabel(info.name, p.id === myId);
-      ctx.drawImage(l.c, scr.x - l.w / 2 * k, hy - 3 - l.h * k, l.w * k, l.h * k);
+    let ly = hy - 3;
+    if (t.l) { ctx.drawImage(t.l.c, t.x - t.l.w / 2 * k, ly - t.l.h * k, t.l.w * k, t.l.h * k); ly -= t.l.h * k; }
+    if (t.me) { // my marker: drawn over every 3D effect, so I can always find myself
+      const color = roster.get(p.id)?.color || '#fff', bob = REDUCED_MOTION ? 0 : Math.sin(now / 180) * 1.5 * k;
+      const cy = ly - 3 * k + bob, s = 7 * k;
+      ctx.beginPath(); ctx.moveTo(t.x - s, cy - s); ctx.lineTo(t.x + s, cy - s); ctx.lineTo(t.x, cy); ctx.closePath();
+      ctx.lineJoin = 'round'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10,4,2,0.85)'; ctx.stroke();
+      ctx.fillStyle = color; ctx.fill();
+      ctx.lineWidth = 1.2; ctx.strokeStyle = '#fff'; ctx.stroke();
     }
   }
   if (lag.size > 64) lag.clear();
   if (nums.length) {
-    ctx.font = '800 16px system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5;
     let nn = 0;
     for (const d of nums) {
       d.t += dt;
-      if (d.t >= 0.9) continue;
+      if (d.t >= NUM_LIFE) continue;
       nums[nn++] = d;
-      const q = d.t / 0.9, pop = 1 + 0.5 * clamp01(1 - d.t * 8);
+      const q = d.t / NUM_LIFE, pop = 1 + 0.5 * clamp01(1 - d.t * 8);
       if (!toScreen(d.x, d.y, d.h + 40 * (1 - (1 - q) * (1 - q)), scr)) continue;
-      ctx.globalAlpha = 1 - q * q * q;
+      const v = Math.round(d.v);
+      // bigger hits read bigger; numbers on other wizards stay smaller than mine
+      const size = Math.min(24, 13 + v * 0.35) * (d.me ? 1.15 : 0.9);
+      ctx.font = `800 ${size.toFixed(1)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.globalAlpha = (1 - q * q * q) * (d.me ? 1 : 0.85);
       ctx.save(); ctx.translate(scr.x, scr.y); ctx.scale(pop * k, pop * k);
-      ctx.strokeStyle = 'rgba(20,6,2,0.85)'; ctx.strokeText(d.v, 0, 0);
-      ctx.fillStyle = d.me ? '#ff6a5a' : '#ffe08a'; ctx.fillText(d.v, 0, 0);
+      ctx.strokeStyle = 'rgba(20,6,2,0.85)'; ctx.strokeText(v, 0, 0);
+      ctx.fillStyle = d.me ? '#ff6a5a' : '#ffe08a'; ctx.fillText(v, 0, 0);
       ctx.restore();
     }
     nums.length = nn;

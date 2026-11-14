@@ -6,7 +6,9 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #1a0906; color: var(--ink);
-  font: 14px/1.4 var(--font); user-select: none; -webkit-tap-highlight-color: transparent; }
+  font: 14px/1.4 var(--font); user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none; touch-action: manipulation; overscroll-behavior: none; }
+.touch-only { display: none; }
 canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
 #gl { pointer-events: none; background: #0a0302; }
 button, input { font: inherit; color: inherit; }
@@ -22,8 +24,9 @@ input { background: #150c0a; border: 1px solid var(--edge); border-radius: 8px; 
 input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px #ff8a2a33; }
 
 /* ---------- menu ---------- */
-.overlay { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; z-index: 10;
+.overlay { position: fixed; inset: 0; display: flex; overflow-y: auto; padding: 16px; z-index: 10;
   background: radial-gradient(ellipse at 50% 38%, #6a2208aa, #1a0602e0 60%, #0c0302f5); }
+.overlay > .card, #pause > .card, #rotate > .card { margin: auto; }
 .card { position: relative; background: linear-gradient(170deg, #2e1d17f2, #1c110df2); border: 1px solid var(--edge);
   border-radius: 14px; padding: 24px 22px 20px; width: min(390px, 100%); display: flex; flex-direction: column; gap: 10px;
   box-shadow: 0 18px 60px #000c, inset 0 1px 0 #ffffff12, 0 0 0 1px #0006; }
@@ -93,7 +96,9 @@ input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px #
 #lobbyNote { color: var(--muted); font-size: 12px; }
 
 /* ---------- spell bar ---------- */
-#bottom { bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
+#bottom { bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px;
+  pointer-events: none; }
+#bottom #bar { pointer-events: auto; }
 #pts { font-weight: 650; color: var(--gold); text-shadow: 0 1px 3px #000; min-height: 1.4em; text-align: center; white-space: nowrap; }
 #pts.glow { animation: ptsGlow 1.6s ease-in-out infinite; }
 @keyframes ptsGlow { 50% { text-shadow: 0 1px 3px #000, 0 0 12px #ffd24d; } }
@@ -190,16 +195,16 @@ input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px #
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* ---------- between rounds: the spell bar becomes a big, centred upgrade shop ---------- */
-#bottom { transition: bottom .35s cubic-bezier(.3, 1.3, .5, 1), transform .35s cubic-bezier(.3, 1.3, .5, 1); }
-#bottom.shop { bottom: 50%; transform: translate(-50%, 50%); }
-#bottom.shop #bar { zoom: 1.6; box-shadow: 0 8px 30px #000a, 0 0 0 1px #ffd24d55, 0 0 40px #ff8a2a44; }
+/* ---------- between rounds: the spell bar grows into an upgrade shop ----------
+   It stays at the bottom: the camera centres on your wizard for the warm-up, so the
+   middle of the screen has to stay clear. */
+#bottom.shop #bar { zoom: 1.35; box-shadow: 0 8px 30px #000a, 0 0 0 1px #ffd24d55, 0 0 40px #ff8a2a44; }
 #bottom.shop #pts { font-size: 20px; }
 #bottom.shop #stats { display: none; }
 #bottom.shop .slot.can-up { cursor: pointer; }
 #bottom.shop .slot.can-up:hover .face { border-color: #ffd24d; box-shadow: inset 0 0 12px #000a, 0 0 14px #ffb30099; }
-@media (max-width: 640px) { #bottom.shop #bar { zoom: 1.25; } }
-@media (max-width: 480px) { #bottom.shop #bar { zoom: 1.1; } }
+@media (max-width: 640px) { #bottom.shop #bar { zoom: 1.15; } }
+@media (max-width: 480px) { #bottom.shop #bar { zoom: 1; } }
 
 /* ---------- menu: wizard look picker ---------- */
 #skins { display: grid; grid-template-columns: repeat(6, 1fr); gap: 5px; }
@@ -244,7 +249,7 @@ input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px #
 /* in-game menu buttons, Esc menu, credit link */
 #sysBtns { bottom: 10px; right: 12px; display: flex; gap: 6px; }
 #sysBtns button { width: 38px; height: 38px; padding: 0; font-size: 17px; background: #241713dd; border-radius: 10px; }
-#pause { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 16px; background: #0008; }
+#pause { position: fixed; inset: 0; z-index: 20; display: flex; overflow-y: auto; padding: 16px; background: #0008; }
 #pause .card { width: min(300px, 100%); }
 #pause a { color: #ffb066; }
 @media (max-width: 640px) { #sysBtns { bottom: auto; top: 10px; right: auto; left: 50%; transform: translateX(-50%); } }
@@ -253,3 +258,75 @@ input:focus { outline: none; border-color: var(--ember); box-shadow: 0 0 0 3px #
 #credit:hover { opacity: 1; color: #ffb066; }
 /* phones: the spell bar owns the bottom edge in game, so the credit lives in the Esc menu there */
 @media (max-width: 640px) { #hud:not([hidden]) ~ #credit { display: none; } }
+
+/* ---------- touch screens ----------
+   Left thumb: tap / hold the ground to move. Right thumb: spells, in a grid in the
+   bottom-right corner. Tap a spell to cast it at the nearest enemy, drag it to aim. */
+@media (pointer: coarse) and (hover: none) {
+  .touch-only { display: block; }
+  .mouse-only { display: none; }
+  .slot { touch-action: none; }
+  .slot .tip { display: none; }
+  #hud:not([hidden]) ~ #credit { display: none; }
+  #banner { top: 12%; }
+}
+/* landscape phones and small tablets */
+@media (pointer: coarse) and (hover: none) and (orientation: landscape) {
+  #bottom { left: auto; right: calc(10px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom));
+    transform: none; align-items: stretch; gap: 4px; }
+  #bottom:not(.shop) #bar { display: grid; grid-template-columns: repeat(4, auto); gap: 6px; padding: 6px; }
+  #bottom:not(.shop) .s-vigor { margin-left: 0; }
+  #bottom:not(.shop) .slot { width: 54px; height: 54px; }
+  #stats { width: auto; }
+  #pts { white-space: normal; font-size: 12px; text-align: right; max-width: 252px; align-self: flex-end; }
+  #bottom.shop { right: 50%; transform: translateX(50%); align-items: center; }
+  #bottom.shop #pts { font-size: 16px; max-width: none; text-align: center; align-self: center; }
+  #bottom.shop #bar { zoom: 1.05; }
+  #board { font-size: 11px; min-width: 0; padding: 4px 6px; right: calc(10px + env(safe-area-inset-right)); }
+  #board td:nth-child(2) { max-width: 90px; }
+  #board tr:nth-child(n+6):not(.me) { display: none; }
+  /* menu + sound buttons top-left, room name and kill feed beside them */
+  #sysBtns { bottom: auto; top: 8px; right: auto; left: calc(10px + env(safe-area-inset-left)); transform: none; }
+  #topleft { left: calc(100px + env(safe-area-inset-left)); top: 14px; }
+  #tut { top: 8px; width: min(420px, calc(100% - 24px)); font-size: 13px; padding: 9px 12px; gap: 6px; }
+  #lobby { max-height: calc(100% - 16px); overflow: auto; }
+}
+@media (pointer: coarse) and (hover: none) and (orientation: landscape) and (max-height: 430px) {
+  #bottom:not(.shop) .slot { width: 50px; height: 50px; }
+  #stats .meter { height: 15px; }
+  #xp { height: 11px !important; }
+  #banner { font-size: 22px; }
+  #banner small { font-size: 13px; }
+}
+/* portrait (only if the player chose to stay in portrait): keep the system buttons off the scoreboard */
+@media (pointer: coarse) and (hover: none) and (orientation: portrait) {
+  #sysBtns { top: 8px; left: 12px; right: auto; bottom: auto; transform: none; }
+  #topleft { top: 54px; }
+  #board tr:nth-child(n+6):not(.me) { display: none; }
+}
+
+/* rotate-your-phone prompt */
+#rotate { position: fixed; inset: 0; z-index: 25; display: flex; overflow-y: auto; padding: 16px;
+  background: radial-gradient(ellipse at 50% 40%, #4a1806f0, #0c0302fa); text-align: center; }
+#rotate .card { width: min(320px, 100%); align-items: center; }
+#rotate svg { color: var(--ink); animation: tilt 2.2s ease-in-out infinite; transform-origin: 50% 55%; }
+#rotate p { color: var(--muted); }
+@keyframes tilt { 0%, 30% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+.slot.aiming .face { border-color: var(--gold); box-shadow: inset 0 0 12px #000a, 0 0 16px #ffb300aa; }
+
+/* short landscape screens: a compact main menu, two columns */
+@media (orientation: landscape) and (max-height: 520px) {
+  #menu .card { width: min(720px, 100%); display: grid; grid-template-columns: 1fr 1fr; column-gap: 18px; row-gap: 8px;
+    padding: 14px 18px; align-items: start; }
+  #menu .card > * { grid-column: 2; }
+  #menu .card h1, #menu .card .sub, #menu #name, #menu #skins { grid-column: 1; }
+  #menu .card h1 { font-size: 34px; grid-row: 1; }
+  #menu .card .sub { grid-row: 2; margin-bottom: 0 !important; }
+  #menu #name { grid-row: 3; }
+  #menu #skins { grid-row: 4 / span 4; grid-template-columns: repeat(3, 1fr); }
+  #menu #btnBrawl { grid-row: 1 / span 2; }
+  #menu .help { grid-column: 1 / -1; padding-top: 6px; }
+  .skin canvas { height: 50px; }
+}
+@media (orientation: landscape) and (max-height: 520px) { #credit { display: none; } } /* it's in the Esc menu too */
+@media (pointer: coarse) and (hover: none) and (orientation: portrait) { #tut { top: 96px; } }

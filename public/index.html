@@ -2,7 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#1a0906">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Malfred: Ashen Ring</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
@@ -27,7 +32,9 @@
     </div>
     <button id="btnTutorial">Tutorial<small>learn the basics against a training dummy</small></button>
     <p id="err"></p>
-    <p class="help"><b>Right-click</b> move &middot; <b>Left-click / Q</b> bolt &middot; <b>W E R D F</b> spells at cursor &middot; <b>S</b> stop<br>
+    <p class="help touch-only"><b>Tap</b> the ground to move, hold to steer &middot; <b>Tap a spell</b> to cast it at the nearest enemy, or <b>drag</b> it to aim<br>
+    <b>Two fingers</b> pan and zoom the camera &middot; best played in <b>landscape</b></p>
+    <p class="help mouse-only"><b>Right-click</b> move &middot; <b>Left-click / Q</b> bolt &middot; <b>W E R D F</b> spells at cursor &middot; <b>S</b> stop<br>
     <b>Shift+key</b> or the <b>+</b> buttons spend upgrade points<br>
     <b>Screen edge / arrows / middle-drag</b> pan &middot; <b>Wheel</b> zoom &middot; <b>Space</b> centre on you &middot; <b>Y</b> camera lock</p>
   </div>
@@ -73,6 +80,15 @@
   <div id="sysBtns">
     <button id="btnMute" title="Sound on/off (M)">🔊</button>
     <button id="btnMenu" title="Menu (Esc)">☰</button>
+  </div>
+</div>
+
+<div id="rotate" hidden>
+  <div class="card">
+    <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><rect x="20" y="8" width="24" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M50 30a20 20 0 0 1-14 22" fill="none" stroke="#ff8a2a" stroke-width="3" stroke-linecap="round"/><path d="M33 48l3 4-4 3" fill="none" stroke="#ff8a2a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h2>Turn your phone sideways</h2>
+    <p>Malfred plays best in landscape: more arena on screen, and your thumbs fit the controls.</p>
+    <button id="btnPortrait">Play in portrait anyway</button>
   </div>
 </div>
 

@@ -1,6 +1,6 @@
 import { SPELLS, SPELL_KEYS, TICK, SKINS, SKIN_IDS } from '/shared/game.js';
 import { sfx, setListener, setSizzle, toggleMute, isMuted } from './audio.js';
-import { cam, toWorld, updateCamera, drawCameraHud, touchGesture, setProjection } from './camera.js';
+import { cam, toWorld, toScreen, updateCamera, drawCameraHud, touchGesture, setProjection } from './camera.js';
 import {
   drawLava, drawArena, drawZones, drawPlayers, drawProjectiles, drawEffects, drawVignette, drawBackdrop as paintBackdrop,
   fxEvent, resetFx, shakeOffset, drawTerrain, drawTerrainTops, drawSkinPreview,
@@ -13,6 +13,7 @@ const cv = $('c'), ctx = cv.getContext('2d');
 const KEYMAP = {};
 for (const k of SPELL_KEYS) KEYMAP[SPELLS[k].key.toLowerCase()] = k;
 const INTERP = 110; // ms of render delay used to smooth snapshots
+const TOUCH = matchMedia('(pointer: coarse) and (hover: none)');
 
 
 let ws = null, myId = 0, mode = '', code = '', host = 0, botsWanted = 0, terrain = 1;
@@ -22,7 +23,7 @@ let me = null;             // private state: pts, lv, cd
 let cur = null;            // latest snapshot
 let pendingEv = [];        // {time, ev}
 let feed = [];             // {el, time}
-let mouse = { x: 0, y: 0, down: false, lastSend: 0 };
+let mouse = { x: 0, y: 0, down: false, lastSend: 0, id: null }; // id: the pointer that is steering
 let moveMark = null;
 let W = 0, H = 0;
 
@@ -99,12 +100,36 @@ $('btnSkin').onclick = () => setSkin(SKIN_IDS[(SKIN_IDS.indexOf(skin) + 1) % SKI
 
 // ---------------- tutorial ----------------
 const tut = createTutorial($('tut'), {
-  onBrawl: () => { leaveGame(); connect({ t: 'join', mode: 'brawl' }); },
+  touch: () => TOUCH.matches,
+  onBrawl: () => { leaveGame(true); connect({ t: 'join', mode: 'brawl' }); },
   onMenu: () => leaveGame(),
 });
 try { if (localStorage.getItem('malfred-tutorial') !== 'done') $('btnTutorial').classList.add('new'); } catch {}
 
+// ---------------- phones: landscape ----------------
+// Where the browser allows it (Android Chrome), going fullscreen lets us lock the
+// screen to landscape. Elsewhere (iPhone Safari) a prompt asks to turn the phone.
+const PORTRAIT = matchMedia('(orientation: portrait)');
+let portraitOk = false;
+function wantLandscape() { // must run inside a tap handler
+  if (!TOUCH.matches) return;
+  const lock = () => screen.orientation?.lock?.('landscape').catch(() => {});
+  const el = document.documentElement;
+  if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen({ navigationUI: 'hide' }).then(lock, () => {});
+  else lock();
+}
+function releaseLandscape() {
+  try { screen.orientation?.unlock?.(); } catch {}
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+function updateRotate() {
+  $('rotate').hidden = !(TOUCH.matches && PORTRAIT.matches && !portraitOk && !!ws);
+}
+PORTRAIT.addEventListener?.('change', updateRotate);
+$('btnPortrait').onclick = () => { portraitOk = true; updateRotate(); };
+
 function connect(joinMsg) {
+  wantLandscape();
   $('err').textContent = 'Connecting…';
   localStorage.setItem('malfred-name', $('name').value);
   joinMsg.name = $('name').value;
@@ -115,6 +140,7 @@ function connect(joinMsg) {
   sock.onclose = () => {
     if (ws === sock) {
       ws = null; $('hud').hidden = true; $('pause').hidden = true; $('menu').style.display = ''; tut.stop();
+      updateRotate(); releaseLandscape();
       r3d?.setActive(false);
       setSizzle(false);
       $('err').textContent = 'Disconnected from server.';
@@ -136,6 +162,7 @@ function onMsg(m, sock) {
     ws = sock; myId = m.id; mode = m.mode; code = m.code;
     snaps = []; cur = null; feed = []; pendingEv = []; resetFx(); r3d?.resetFx(); r3d?.setActive(use3d()); $('feed').replaceChildren();
     $('menu').style.display = 'none'; $('hud').hidden = false; $('err').textContent = '';
+    updateRotate();
     const link = `${location.origin}/?room=${code}`;
     if (mode === 'rounds') {
       history.replaceState(null, '', `?room=${code}`);
@@ -202,8 +229,8 @@ const showPause = (on) => { $('pause').hidden = !on; };
 $('btnMenu').onclick = () => showPause(true);
 $('btnResume').onclick = () => showPause(false);
 $('pause').onpointerdown = (e) => { if (e.target === $('pause')) showPause(false); };
-$('btnLeave').onclick = leaveGame;
-function leaveGame() {
+$('btnLeave').onclick = () => leaveGame();
+function leaveGame(switching = false) {
   const sock = ws;
   ws = null; // so onclose doesn't report "Disconnected"
   if (sock) sock.close();
@@ -213,6 +240,8 @@ function leaveGame() {
   history.replaceState(null, '', location.pathname);
   snaps = []; cur = null; me = null;
   r3d?.setActive(false);
+  updateRotate();
+  if (!switching) releaseLandscape();
 }
 
 // ---------------- lobby ----------------
@@ -280,7 +309,11 @@ function buildBar() {
     const up = el.querySelector('.up');
     up.onclick = (e) => { e.stopPropagation(); send({ t: 'up', s: k }); };
     // between rounds the bar is the upgrade shop: clicking a slot learns / levels it
-    el.onclick = () => { if (shopping()) send({ t: 'up', s: k }); else if (!d.passive) castAtNearest(k); };
+    el.onclick = () => {
+      if (performance.now() < slotClickBlock) return; // a touch on this slot was already handled
+      if (shopping()) send({ t: 'up', s: k }); else if (!d.passive) quickCast(k);
+    };
+    if (!d.passive) slotTouch(el, k);
     slots[k] = { el, lv: el.querySelector('.lv'), cd: el.querySelector('.cdm'), cdt: el.querySelector('.cdt'), tl: el.querySelector('.tl'), up, last: '', p: -1, txt: '' };
     $('bar').appendChild(el);
   }
@@ -301,7 +334,7 @@ function updateBar() {
       s.up.hidden = !canUp;
       let info = lv ? `Level ${lv} / ${d.max}` : 'Not learned yet: spend an upgrade point';
       if (!d.passive) info += ` · ${d.cd(Math.max(1, lv)).toFixed(1)}s cooldown`;
-      if (canUp) info += ` · Shift+${d.key} to upgrade`;
+      if (canUp && !TOUCH.matches) info += ` · Shift+${d.key} to upgrade`;
       s.tl.textContent = info;
     }
     if (d.passive) continue;
@@ -317,7 +350,8 @@ function updateBar() {
   }
   const shop = shopping();
   $('bottom').classList.toggle('shop', shop);
-  const t = me.pts > 0 ? `${me.pts} upgrade point${me.pts > 1 ? 's' : ''}: ${shop ? 'click a spell' : 'click +'} or Shift+key` : '';
+  const how = TOUCH.matches ? (shop ? 'tap a spell' : 'tap +') : `${shop ? 'click a spell' : 'click +'} or Shift+key`;
+  const t = me.pts > 0 ? `${me.pts} upgrade point${me.pts > 1 ? 's' : ''}: ${how}` : '';
   if (mode === 'brawl') {
     $('xp').hidden = false;
     $('xpFill').style.width = `${Math.min(100, (100 * me.xp) / me.need)}%`;
@@ -409,29 +443,120 @@ function castAt(k) {
   const w = toWorld(mouse.x, mouse.y);
   send({ t: 'cast', s: k, x: Math.round(w.x), y: Math.round(w.y) });
 }
-function castAtNearest(k) {
-  if (!cur) return;
-  const my = cur.Pm.get(myId);
-  if (!my) return;
+function castAtPoint(k, x, y) {
+  if (me && (!me.lv[k] || me.cd[k] > 0)) { sfx.denied(); return; }
+  if (k === 'ward') sfx.ward();
+  send({ t: 'cast', s: k, x: Math.round(x), y: Math.round(y) });
+}
+// Tap on a spell slot (touch, or a mouse click on the bar): no aiming needed.
+// Shockwave and Ward go off where you stand, Blink goes the way you're facing,
+// the rest fly at the nearest enemy.
+function quickCast(k) {
+  const my = cur?.Pm.get(myId);
+  if (!my || !(my[5] & 1)) return;
+  if (k === 'shock' || k === 'ward') { castAtPoint(k, my[1], my[2]); return; }
+  if (k === 'blink') { const a = my[6] / 100; castAtPoint(k, my[1] + Math.cos(a) * 1000, my[2] + Math.sin(a) * 1000); return; }
   let best = null, bd = 1e9;
   for (const p of cur.P) {
     if (p[0] === myId || !(p[5] & 1)) continue;
     const d = Math.hypot(p[1] - my[1], p[2] - my[2]);
     if (d < bd) { bd = d; best = p; }
   }
-  if (best) send({ t: 'cast', s: k, x: best[1], y: best[2] });
+  if (best) castAtPoint(k, best[1], best[2]); else sfx.denied();
+}
+
+// Touch: drag from a spell slot onto the arena to aim, let go to cast there.
+// Let go back over the spell bar to cancel. A short tap is a quick cast.
+const AIMED = { bolt: 1, seeker: 1, meteor: 1, blink: 1 };
+const AIM_START = 22; // px of finger travel before a tap becomes an aim
+let aim = null;       // {k, id, x0, y0, x, y, on}
+let slotClickBlock = 0;
+function slotTouch(el, k) {
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' || shopping() || e.target.closest('.up') || aim) return;
+    aim = { k, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false };
+    try { el.setPointerCapture(e.pointerId); } catch {}
+    el.classList.add('aiming');
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!aim || e.pointerId !== aim.id) return;
+    aim.x = e.clientX; aim.y = e.clientY;
+    if (AIMED[k] && Math.hypot(aim.x - aim.x0, aim.y - aim.y0) > AIM_START) aim.on = true;
+  });
+  const end = (e, cancel) => {
+    if (!aim || e.pointerId !== aim.id) return;
+    const a = aim; aim = null;
+    el.classList.remove('aiming');
+    slotClickBlock = performance.now() + 500;
+    if (cancel) return;
+    if (!a.on) { quickCast(k); return; }
+    if (overBar(a.x, a.y)) return; // dragged back onto the bar: cancelled
+    const w = toWorld(a.x, a.y);
+    castAtPoint(k, w.x, w.y);
+  };
+  el.addEventListener('pointerup', (e) => end(e, false));
+  el.addEventListener('pointercancel', (e) => end(e, true));
+}
+function overBar(x, y) {
+  const r = $('bar').getBoundingClientRect();
+  return x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8;
+}
+// range shown while aiming (world units)
+function aimRange(k) {
+  const d = SPELLS[k], lv = Math.max(1, me?.lv[k] || 1);
+  if (k === 'bolt') return d.speed * d.life;
+  if (k === 'seeker') return 650;
+  if (k === 'meteor') return d.range;
+  if (k === 'blink') return d.range(lv);
+  return 0;
+}
+const sp1 = { x: 0, y: 0 }, sp2 = { x: 0, y: 0 }, sp3 = { x: 0, y: 0 };
+function drawAim(g, mine) {
+  if (!aim || !aim.on || !mine || !mine.alive) return;
+  const k = aim.k, cancel = overBar(aim.x, aim.y);
+  const w = toWorld(aim.x, aim.y);
+  let dx = w.x - mine.x, dy = w.y - mine.y;
+  const dist = Math.hypot(dx, dy) || 1, R = aimRange(k);
+  const reach = Math.min(dist, R);
+  const ex = mine.x + dx / dist * reach, ey = mine.y + dy / dist * reach;
+  const col = cancel ? '#ff5a4d' : k === 'blink' ? '#c9a2ff' : k === 'seeker' ? '#b48cff' : '#ffb13d';
+  if (!toScreen(mine.x, mine.y, 0, sp1) || !toScreen(ex, ey, 0, sp2)) return;
+  g.save();
+  g.lineCap = 'round';
+  g.setLineDash([10, 8]); g.lineWidth = 4; g.strokeStyle = '#000a';
+  g.beginPath(); g.moveTo(sp1.x, sp1.y); g.lineTo(sp2.x, sp2.y); g.stroke();
+  g.lineWidth = 2.5; g.strokeStyle = col;
+  g.beginPath(); g.moveTo(sp1.x, sp1.y); g.lineTo(sp2.x, sp2.y); g.stroke();
+  g.setLineDash([]);
+  // target marker: the meteor's blast area, else a small ring (sized on the ground, so it tilts in 3D)
+  const r = k === 'meteor' ? SPELLS.meteor.radius(Math.max(1, me?.lv.meteor || 1)) : 22;
+  toScreen(ex + r, ey, 0, sp3); const rx = Math.abs(sp3.x - sp2.x);
+  toScreen(ex, ey + r, 0, sp3); const ry = Math.abs(sp3.y - sp2.y);
+  g.beginPath(); g.ellipse(sp2.x, sp2.y, Math.max(6, rx), Math.max(4, ry), 0, 0, Math.PI * 2);
+  g.fillStyle = cancel ? '#ff5a4d22' : col + '33'; g.fill();
+  g.lineWidth = 2.5; g.strokeStyle = col; g.stroke();
+  g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = '#000c';
+  const label = cancel ? 'Release to cancel' : SPELLS[k].name;
+  g.strokeText(label, aim.x, aim.y - 34); g.fillStyle = '#fff'; g.fillText(label, aim.x, aim.y - 34);
+  g.restore();
 }
 
 cv.addEventListener('contextmenu', (e) => e.preventDefault());
 cv.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' && touchGesture()) { mouse.down = false; mouse.id = null; return; } // two-finger pan/pinch
   mouse.x = e.clientX; mouse.y = e.clientY;
-  if (e.pointerType === 'touch' && touchGesture()) { mouse.down = false; return; } // two-finger pan/pinch
   // Ctrl+click is the macOS one-button right-click, so treat it as move too
-  if (e.pointerType === 'touch' || e.button === 2 || (e.button === 0 && e.ctrlKey)) { mouse.down = true; sendMove(); }
+  if (e.pointerType === 'touch' || e.button === 2 || (e.button === 0 && e.ctrlKey)) { mouse.down = true; mouse.id = e.pointerId; sendMove(); }
   else if (e.button === 0) castAt('bolt');
 });
-cv.addEventListener('pointermove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
-addEventListener('pointerup', () => { mouse.down = false; });
+// with several fingers down, only the one that started moving steers
+cv.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'touch' && e.pointerId !== mouse.id) return;
+  mouse.x = e.clientX; mouse.y = e.clientY;
+});
+const endSteer = (e) => { if (e.pointerType !== 'touch' || e.pointerId === mouse.id) { mouse.down = false; mouse.id = null; } };
+addEventListener('pointerup', endSteer);
+addEventListener('pointercancel', endSteer);
 addEventListener('keydown', (e) => {
   if (!ws || e.target.tagName === 'INPUT' || e.repeat) return;
   if (e.key === 'Escape') { showPause($('pause').hidden); e.preventDefault(); return; }
@@ -508,6 +633,7 @@ function frame(now) {
     if (now - e.time < 1000) handleEvent(e.ev);
   }
   if (mouse.down && now - mouse.lastSend > 90) sendMove();
+  if (mode === 'tutorial' && touchGesture()) tut.key('cam');
 
   const { a, b, f } = sample(now);
   const radius = lerp(a.r, b.r, f);
@@ -532,6 +658,7 @@ function frame(now) {
     ctx.clearRect(0, 0, W, H);
     r3d.render({ a, b, f, players, radius, now, dt, roster, myId, moveMark }, ctx);
     drawCameraHud(ctx, roster.get(myId)?.color);
+    drawAim(ctx, mine);
     return;
   }
   const [shx, shy] = shakeOffset(dt);
@@ -561,6 +688,7 @@ function frame(now) {
 
   // off-screen arrows toward my wizard / the arena, camera lock indicator
   drawCameraHud(ctx, roster.get(myId)?.color);
+  drawAim(ctx, mine);
 }
 
 function drawBackdrop(now) {

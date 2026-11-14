@@ -72,8 +72,26 @@ The original **2D** canvas renderer is still there. Switch with
 automatically when WebGL isn't available. In 3D the renderer lowers its resolution
 (down to 1x), then turns bloom off, if the frame rate drops below about 55 fps.
 
-On touch screens: tap to move, tap a spell slot to cast it at the nearest enemy,
-drag with two fingers to pan and pinch to zoom.
+## Phones and tablets
+
+The game is meant to be played in **landscape**. On Android it goes fullscreen and
+locks the screen to landscape when you join; where the browser can't do that
+(iPhone Safari) a prompt asks you to turn the phone, with an option to stay in
+portrait. Added to the home screen, the web app manifest opens it fullscreen in
+landscape.
+
+- **Move:** tap the ground, or keep a finger down to steer (left thumb).
+- **Spells:** a grid in the bottom-right corner (right thumb). **Tap** a spell for a
+  quick cast: bolts, wisps and meteors go at the nearest enemy, Shockwave and Ward go
+  off where you stand, Blink goes the way you're facing. **Drag** from a spell onto
+  the arena to aim it (a line shows its reach, the Meteor its blast area) and let go
+  to cast; drag back onto the bar to cancel. Movement keeps going while you cast.
+- **Camera:** follows your wizard. Two fingers pan and pinch-zoom (that frees the
+  camera); tap the camera pill to follow again.
+- Double-tapping never zooms the page.
+
+There is deliberately no virtual joystick: holding a finger on the ground to steer
+moves you about as precisely as holding right-click does on a computer.
 
 ## Run locally
 

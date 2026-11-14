@@ -1,0 +1,9 @@
+{
+  "name": "Malfred: Ashen Ring",
+  "short_name": "Malfred",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1a0906",
+  "theme_color": "#1a0906"
+}

@@ -25,6 +25,9 @@ const CLAMP_PAD = 300;    // camera centre must stay within arena radius + this
 const DOUBLE_TAP = 300;   // ms between Space presses that toggles the lock
 
 const cv = document.getElementById('c');
+// Touch screens have no edge panning, so there the camera follows your wizard by
+// default; a two-finger pan frees it and the pill (or respawning) locks it again.
+const TOUCH = matchMedia('(pointer: coarse) and (hover: none)');
 const ptr = { x: 0, y: 0, inside: false, overUi: false };
 const keys = new Set();   // held arrow keys
 let spaceHeld = false, lastSpace = -1e9;
@@ -219,12 +222,12 @@ export function updateCamera(dt, view) {
   if (view.id !== lastId) {
     // fresh connection: start centred, reset input state
     lastId = view.id; wasAlive = false; lastRound = view.round;
-    locked = false; autoView = true; anchor = null;
+    locked = TOUCH.matches; autoView = true; anchor = null;
     tgtS = cam.s = baseS(); cam.x = cam.y = 0;
     document.activeElement?.blur?.();
   }
   const alive = !!(me && me.alive);
-  if (alive && (!wasAlive || view.round !== lastRound)) snapReq = true; // join, respawn, new round
+  if (alive && (!wasAlive || view.round !== lastRound)) { snapReq = true; if (TOUCH.matches) locked = true; } // join, respawn, new round
   if (!alive && wasAlive) autoView = true;                               // died: pull back
   wasAlive = alive; lastRound = view.round;
 
@@ -304,12 +307,15 @@ export function drawCameraHud(g, color = '#fff') {
   }
 
   // camera mode pill (click / tap toggles the lock)
-  const narrow = W < 700;
-  const text = locked ? (narrow ? '🔒 Cam lock' : '🔒 Camera locked · Y to free')
+  const narrow = W < 700, touch = TOUCH.matches;
+  const text = touch ? (locked ? '🔒 Following you' : '🎥 Free cam · tap to follow')
+    : locked ? (narrow ? '🔒 Cam lock' : '🔒 Camera locked · Y to free')
     : (narrow ? '🎥 Free cam' : '🎥 Free camera · Space centre · Y lock');
   g.save();
   g.font = '600 12px system-ui, sans-serif';
-  const w = g.measureText(text).width + 18, h = 22, x = 12, y = narrow ? H - 104 : H - 34 - h; // room for the credit link below
+  // room for the credit link below (desktop), or the spell bar (phones in portrait)
+  const h = touch ? 28 : 22, w = g.measureText(text).width + 18, x = 12;
+  const y = touch ? (H > W ? barTop() - h - 8 : H - 10 - h) : narrow ? H - 104 : H - 34 - h;
   g.fillStyle = locked ? '#7a3d0ccc' : '#000000a0';
   g.strokeStyle = locked ? '#ffb066' : '#ffffff40'; g.lineWidth = 1;
   g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, 11) : g.rect(x, y, w, h); g.fill(); g.stroke();
@@ -317,6 +323,14 @@ export function drawCameraHud(g, color = '#fff') {
   g.fillText(text, x + 9, y + h / 2 + 1);
   g.restore();
   pillHit = { x, y, w, h };
+}
+
+// top of the spell bar stack (pts text, meters, bar), re-measured twice a second
+let barY = 0, barAt = -1e9;
+function barTop() {
+  const now = performance.now();
+  if (now - barAt > 500) { barAt = now; const r = document.getElementById('bottom')?.getBoundingClientRect(); barY = r && r.height ? r.top : innerHeight - 120; }
+  return barY;
 }
 
 // point where the ray from the screen centre toward (sx, sy) meets the inset screen edge
