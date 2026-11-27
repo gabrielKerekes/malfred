@@ -1,6 +1,6 @@
 // Headless smoke test: bots play full matches in both modes; state must stay sane.
 import assert from 'node:assert';
-import { Game, TICK, PLAYER_R, PILLAR, CAST_BUFFER } from '../shared/game.js';
+import { Game, TICK, PLAYER_R, PILLAR, CAST_BUFFER, COMEBACK_PTS } from '../shared/game.js';
 
 function sane(g) {
   for (const p of g.players.values()) {
@@ -180,4 +180,23 @@ function sane(g) {
   }
   assert(near <= 2, `respawned next to an enemy ${near} / ${n} times`);
   console.log(`respawn ok: ${near} / ${n} close calls`);
+}
+
+// comeback rule: from round 2, whoever has the fewest round wins gets a bonus point
+{
+  const g = new Game('rounds', { terrain: 0 });
+  const a = g.addPlayer('a'), b = g.addPlayer('b'), c = g.addPlayer('c');
+  assert(g.start());
+  assert(![a, b, c].some((p) => p.comeback), 'no bonus before the first round');
+  a.score = 2; b.score = 1; c.score = 1;
+  for (const p of [a, b, c]) p.pts = 0;
+  g.intermission(5);
+  assert.deepStrictEqual([a.pts, b.pts, c.pts], [2, 2 + COMEBACK_PTS, 2 + COMEBACK_PTS]);
+  assert.strictEqual(g.priv(b.id).cb, 1);
+  assert.strictEqual(g.priv(a.id).cb, 0);
+  a.score = b.score = c.score = 3;
+  for (const p of [a, b, c]) p.pts = 0;
+  g.intermission(5);
+  assert.deepStrictEqual([a.pts, b.pts, c.pts], [2, 2, 2], 'no bonus when everyone is level');
+  console.log('comeback ok');
 }

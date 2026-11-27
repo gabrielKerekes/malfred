@@ -18,6 +18,8 @@ Fall off and you burn. It is an original game in the "knockback arena" genre.
   and everyone can walk around and cast as a warm-up: spells shove but don't hurt.
   When the round starts, everyone is put back on their start spot at full health.
   Once a round is decided, spells still in the air shove but no longer hurt.
+  Comeback rule: from round 2 on, whoever has the fewest round wins (while someone
+  is ahead of them) gets one extra upgrade point at the start of the countdown.
 - **Tutorial** – a private, guided practice against a Training Dummy: moving, the
   camera, bolts, knockback, learning spells, Shockwave, Blink, and finishing
   someone off in the lava.

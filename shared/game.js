@@ -8,6 +8,8 @@ export const BASE_HP = 100;
 export const BASE_SPEED = 230;
 // a spell pressed this many ticks before its cooldown ends is cast the moment it's ready
 export const CAST_BUFFER = 8;
+// rounds: extra upgrade points between rounds for whoever has the fewest round wins
+export const COMEBACK_PTS = 1;
 
 // level 0 = locked. cd in seconds.
 export const SPELLS = {
@@ -118,7 +120,7 @@ export class Game {
       id, name, color, bot, skin, dummy: false, x: 0, y: 0, vx: 0, vy: 0, tx: null, ty: null, mvx: 0, mvy: 0,
       face: 0, hp: BASE_HP, maxHp: BASE_HP, alive: false, ward: 0, lava: false,
       cd: {}, lv: {}, pts: 0, score: 0, kills: 0, deaths: 0, level: 1, xp: 0,
-      lastHitBy: 0, lastHitTick: -999, respawn: 0, queued: null,
+      lastHitBy: 0, lastHitTick: -999, respawn: 0, queued: null, comeback: false,
     };
     this.resetBuild(p);
     this.players.set(id, p);
@@ -370,8 +372,12 @@ export class Game {
     this.spawnSlots.clear();
     let i = 0;
     const off = rnd() * Math.PI * 2;
+    // comeback rule: whoever has the fewest round wins (while someone is ahead) gets a bonus point
+    const scores = [...this.players.values()].map((p) => p.score);
+    const low = Math.min(...scores), behind = this.round > 1 && Math.max(...scores) > low;
     for (const p of this.players.values()) {
-      if (this.round > 1) p.pts += 2;
+      p.comeback = behind && p.score === low;
+      if (this.round > 1) p.pts += 2 + (p.comeback ? COMEBACK_PTS : 0);
       const a = off + (i++ / n) * Math.PI * 2;
       this.spawnSlots.set(p.id, [Math.cos(a) * this.radius * 0.6, Math.sin(a) * this.radius * 0.6, a + Math.PI]);
     }
@@ -654,6 +660,6 @@ export class Game {
 
   priv(id) {
     const p = this.players.get(id);
-    return p ? { pts: p.pts, lv: p.lv, cd: p.cd, xp: Math.floor(p.xp), need: 10 + 6 * p.level } : null;
+    return p ? { pts: p.pts, lv: p.lv, cd: p.cd, xp: Math.floor(p.xp), need: 10 + 6 * p.level, cb: this.phase === 'inter' && p.comeback ? 1 : 0 } : null;
   }
 }

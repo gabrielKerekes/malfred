@@ -1,4 +1,4 @@
-import { SPELLS, SPELL_KEYS, TICK, SKINS, SKIN_IDS, CAST_BUFFER } from '/shared/game.js';
+import { SPELLS, SPELL_KEYS, TICK, SKINS, SKIN_IDS, CAST_BUFFER, COMEBACK_PTS } from '/shared/game.js';
 import { sfx, setListener, setSizzle, toggleMute, isMuted } from './audio.js';
 import { cam, toWorld, toScreen, updateCamera, drawCameraHud, touchGesture, setProjection } from './camera.js';
 import {
@@ -393,7 +393,11 @@ function updateBanner() {
   const wn = roster.get(cur.w)?.name || 'Nobody';
   let h = '', sub = '';
   if (mode === 'rounds') {
-    if (cur.ph === 'inter') { h = `Round ${cur.rd} in ${cur.pt}`; sub = me?.pts > 0 ? 'Spend your upgrade points!' : 'Warm-up: spells shove but don\u2019t hurt yet'; }
+    if (cur.ph === 'inter') {
+      h = `Round ${cur.rd} in ${cur.pt}`;
+      sub = me?.pts > 0 ? 'Spend your upgrade points!' : 'Warm-up: spells shove but don\u2019t hurt yet';
+      if (me?.cb) sub = `Comeback bonus: +${COMEBACK_PTS} upgrade point for having the fewest wins` + (me.pts > 0 ? '. Spend your points!' : '');
+    }
     else if (cur.ph === 'end') h = `${wn} wins the round`;
     else if (cur.ph === 'over') { h = `🏆 ${wn} wins the match!`; sub = `Back to lobby in ${cur.pt}`; }
     else if (cur.ph === 'play' && !alive) sub = 'You are out — spectating until next round';
