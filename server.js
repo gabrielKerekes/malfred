@@ -100,7 +100,7 @@ function join(ws, m) {
     }
   }
   const p = room.game.addPlayer(name, false, typeof m.skin === 'string' ? m.skin : '');
-  ws.room = room; ws.pid = p.id;
+  ws.room = room; ws.pid = p.id; ws.obsVer = -1;
   room.conns.set(ws, p.id);
   if (!room.host) room.host = p.id;
   syncBots(room);
@@ -166,18 +166,26 @@ wss.on('connection', (ws) => {
   ws.on('error', () => {});
 });
 
-// simulation loop: 30 ticks/s, snapshots every other tick
-let n = 0;
+// simulation loop: 30 ticks/s, a snapshot every tick (lower input-to-screen delay).
+// Terrain rarely changes, so it only goes to connections that haven't seen the current
+// version; clients keep the last obstacle list they got.
 setInterval(() => {
-  n++;
   for (const room of rooms.values()) {
     const g = room.game;
     // a bug in one room must not take down every other room with it
     try { g.step(); } catch (e) { console.error(`room ${room.code} step failed:`, e); continue; }
-    if (n % 2) continue;
-    const snap = JSON.stringify(g.snapshot());
+    const s = g.snapshot(), O = s.O;
+    delete s.O;
+    const snap = JSON.stringify(s);
+    let full = null;
     for (const [ws, pid] of room.conns) {
-      if (ws.readyState === 1) ws.send(`{"t":"s","s":${snap},"me":${JSON.stringify(g.priv(pid))}}`);
+      if (ws.readyState !== 1) continue;
+      let body = snap;
+      if (ws.obsVer !== g.obsVer) {
+        full ??= `${snap.slice(0, -1)},"O":${JSON.stringify(O)}}`;
+        body = full; ws.obsVer = g.obsVer;
+      }
+      ws.send(`{"t":"s","s":${body},"me":${JSON.stringify(g.priv(pid))}}`);
     }
     if (g.dirty) sendRoster(room);
   }

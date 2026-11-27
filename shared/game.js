@@ -6,6 +6,8 @@ export const DT = 1 / TICK;
 export const PLAYER_R = 18;
 export const BASE_HP = 100;
 export const BASE_SPEED = 230;
+// a spell pressed this many ticks before its cooldown ends is cast the moment it's ready
+export const CAST_BUFFER = 8;
 
 // level 0 = locked. cd in seconds.
 export const SPELLS = {
@@ -82,6 +84,7 @@ export class Game {
     this.tutorial = !!opts.tutorial;   // solo practice: brawl rules, no XP, a passive training dummy
     this.terrain = opts.terrain ?? 1;  // 0 = flat arena, 1 = some pillars and rocks, 2 = lots
     this.obstacles = [];               // {id, kind, x, y, r}
+    this.obsVer = 0;                   // bumped whenever obstacles change (the server only resends them then)
     this.tick = 0;
     this.players = new Map();
     this.projs = [];
@@ -115,7 +118,7 @@ export class Game {
       id, name, color, bot, skin, dummy: false, x: 0, y: 0, vx: 0, vy: 0, tx: null, ty: null, mvx: 0, mvy: 0,
       face: 0, hp: BASE_HP, maxHp: BASE_HP, alive: false, ward: 0, lava: false,
       cd: {}, lv: {}, pts: 0, score: 0, kills: 0, deaths: 0, level: 1, xp: 0,
-      lastHitBy: 0, lastHitTick: -999, respawn: 0,
+      lastHitBy: 0, lastHitTick: -999, respawn: 0, queued: null,
     };
     this.resetBuild(p);
     this.players.set(id, p);
@@ -149,12 +152,26 @@ export class Game {
   }
 
   spawn(p, x, y) {
-    if (x === undefined) [x, y] = this.freeSpot(this.radius * 0.55, PLAYER_R + 12);
+    if (x === undefined) [x, y] = this.spawnSpot(p);
     p.x = x; p.y = y; p.vx = p.vy = 0; p.tx = p.ty = null;
     p.hp = p.maxHp; p.alive = true; p.lava = false;
     p.ward = this.mode === 'brawl' ? Math.round(1.5 * TICK) : 0;
-    p.lastHitBy = 0;
+    p.lastHitBy = 0; p.queued = null;
     for (const k of SPELL_KEYS) p.cd[k] = 0;
+  }
+
+  // brawl respawns: of a handful of free spots, the one farthest from every living enemy,
+  // so nobody (re)appears right next to someone who is already fighting
+  spawnSpot(p) {
+    const foes = this.alive().filter((t) => t !== p);
+    let best = null, bd = -1;
+    for (let i = 0; i < (foes.length ? 12 : 1); i++) {
+      const c = this.freeSpot(this.radius * 0.55, PLAYER_R + 12);
+      let d = 1e9;
+      for (const t of foes) d = Math.min(d, hyp(t.x - c[0], t.y - c[1]));
+      if (d > bd) { bd = d; best = c; }
+    }
+    return best;
   }
 
   // ---------- inputs ----------
@@ -180,7 +197,13 @@ export class Game {
     const p = this.players.get(id), def = SPELLS[s];
     if (!p || !p.alive || !this.active() || !def || def.passive) return;
     const lv = p.lv[s];
-    if (!lv || p.cd[s] > 0) return;
+    if (!lv) return;
+    if (p.cd[s] > 0) {
+      // nearly ready: remember it and cast as soon as the cooldown runs out
+      if (p.cd[s] <= CAST_BUFFER) p.queued = { s, x, y };
+      return;
+    }
+    if (p.queued?.s === s) p.queued = null;
     let dx = x - p.x, dy = y - p.y;
     const d = hyp(dx, dy);
     if (d < 1) { dx = Math.cos(p.face); dy = Math.sin(p.face); } else { dx /= d; dy /= d; }
@@ -231,7 +254,9 @@ export class Game {
 
   hit(t, ownerId, dmg, dx, dy, kb) {
     if (!t.alive) return;
-    if (this.phase === 'inter') dmg = 0; // warmup between rounds: spells shove but don't hurt
+    // warmup between rounds: spells shove but don't hurt; once a round is decided, stray
+    // bolts and meteors can't hurt anyone either (nor hand out kill points)
+    if (this.mode === 'rounds' && this.phase !== 'play') dmg = 0;
     t.hp -= dmg;
     if (ownerId !== t.id) { t.lastHitBy = ownerId; t.lastHitTick = this.tick; }
     // the more hurt you are, the further you fly
@@ -241,7 +266,7 @@ export class Game {
   }
 
   kill(t) {
-    t.alive = false; t.deaths++; t.tx = t.ty = null;
+    t.alive = false; t.deaths++; t.tx = t.ty = null; t.queued = null;
     this.lastDead = t.id;
     const k = this.tick - t.lastHitTick < 8 * TICK ? this.players.get(t.lastHitBy) : null;
     if (k) {
@@ -278,7 +303,7 @@ export class Game {
   // Scatter pillars and rocks over the platform, away from spawn points and from each
   // other (so there is always a way between them). `avoid` = [[x, y], ...].
   genTerrain(avoid = []) {
-    this.obstacles = [];
+    this.obstacles = []; this.obsVer++;
     const want = this.terrainWanted();
     for (let tries = 0; tries < want * 25 && this.obstacles.length < want; tries++) this.addObstacle(this.radius * 0.82, avoid);
   }
@@ -291,7 +316,7 @@ export class Game {
     if (avoid.some(([ax, ay]) => hyp(ax - x, ay - y) < r + 70)) return null;
     if (this.obstacles.some((o) => hyp(o.x - x, o.y - y) < o.r + r + 80)) return null;
     const o = { id: this.nextId++, kind, x: Math.round(x), y: Math.round(y), r: Math.round(r) };
-    this.obstacles.push(o);
+    this.obstacles.push(o); this.obsVer++;
     return o;
   }
 
@@ -300,7 +325,7 @@ export class Game {
     const R = this.radius;
     this.obstacles = this.obstacles.filter((o) => {
       if (hyp(o.x, o.y) + o.r * 0.4 < R) return true;
-      this.ev('crumble', o.x, o.y, o.r, o.kind);
+      this.ev('crumble', o.x, o.y, o.r, o.kind); this.obsVer++;
       return false;
     });
   }
@@ -371,7 +396,7 @@ export class Game {
   }
 
   toLobby() {
-    this.phase = 'lobby'; this.projs = []; this.zones = []; this.obstacles = [];
+    this.phase = 'lobby'; this.projs = []; this.zones = []; this.obstacles = []; this.obsVer++;
     for (const p of this.players.values()) p.alive = false;
     this.dirty = true;
   }
@@ -418,6 +443,7 @@ export class Game {
     for (const p of this.players.values()) {
       if (p.bot && !p.dummy && (this.tick + p.id * 3) % 8 === 0) this.botThink(p);
       for (const k of SPELL_KEYS) if (p.cd[k] > 0) p.cd[k]--;
+      if (p.queued && p.alive && p.cd[p.queued.s] <= 0) { const q = p.queued; p.queued = null; this.cast(p.id, q.s, q.x, q.y); }
       if (!p.alive) {
         if (this.mode === 'brawl' && --p.respawn <= 0) {
           if (!this.tutorial) this.resetBuild(p); // the tutorial keeps what you learned

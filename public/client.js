@@ -1,4 +1,4 @@
-import { SPELLS, SPELL_KEYS, TICK, SKINS, SKIN_IDS } from '/shared/game.js';
+import { SPELLS, SPELL_KEYS, TICK, SKINS, SKIN_IDS, CAST_BUFFER } from '/shared/game.js';
 import { sfx, setListener, setSizzle, toggleMute, isMuted } from './audio.js';
 import { cam, toWorld, toScreen, updateCamera, drawCameraHud, touchGesture, setProjection } from './camera.js';
 import {
@@ -12,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const cv = $('c'), ctx = cv.getContext('2d');
 const KEYMAP = {};
 for (const k of SPELL_KEYS) KEYMAP[SPELLS[k].key.toLowerCase()] = k;
-const INTERP = 110; // ms of render delay used to smooth snapshots
+const INTERP = 80; // ms of render delay used to smooth snapshots (they arrive every ~33 ms)
 const TOUCH = matchMedia('(pointer: coarse) and (hover: none)');
 
 
@@ -143,7 +143,11 @@ function connect(joinMsg) {
       updateRotate(); releaseLandscape();
       r3d?.setActive(false);
       setSizzle(false);
-      $('err').textContent = 'Disconnected from server.';
+      if (mode === 'rounds' && code) {
+        // the room is probably still there: one click to get back in
+        $('code').value = code;
+        $('err').textContent = `Disconnected from server. Press Join Room to get back into room ${code}.`;
+      } else $('err').textContent = 'Disconnected from server.';
     } else if ($('err').textContent === 'Connecting…') $('err').textContent = 'Could not connect.';
   };
 }
@@ -183,6 +187,7 @@ function onMsg(m, sock) {
     const s = m.s;
     s.Pm = new Map(s.P.map((p) => [p[0], p]));
     s.Jm = new Map(s.J.map((j) => [j[0], j]));
+    if (!s.O) s.O = cur?.O || []; // terrain is only sent when it changes
     snaps.push({ time: now, s });
     if (snaps.length > 30) snaps.shift();
     for (const ev of s.ev) pendingEv.push({ time: now, ev });
@@ -437,14 +442,17 @@ function sendMove() {
   moveMark = { x: w.x, y: w.y, t: performance.now() };
   mouse.lastSend = performance.now();
 }
+// A spell pressed shortly before its cooldown ends is still sent: the server casts it the
+// moment it's ready, so mashing a key never eats the press.
+const notReady = (k) => me && (!me.lv[k] || me.cd[k] > CAST_BUFFER);
 function castAt(k) {
-  if (me && (!me.lv[k] || me.cd[k] > 0)) { sfx.denied(); return; }
+  if (notReady(k)) { sfx.denied(); return; }
   if (k === 'ward') sfx.ward();
   const w = toWorld(mouse.x, mouse.y);
   send({ t: 'cast', s: k, x: Math.round(w.x), y: Math.round(w.y) });
 }
 function castAtPoint(k, x, y) {
-  if (me && (!me.lv[k] || me.cd[k] > 0)) { sfx.denied(); return; }
+  if (notReady(k)) { sfx.denied(); return; }
   if (k === 'ward') sfx.ward();
   send({ t: 'cast', s: k, x: Math.round(x), y: Math.round(y) });
 }

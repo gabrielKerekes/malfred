@@ -8,7 +8,8 @@ Fall off and you burn. It is an original game in the "knockback arena" genre.
 
 - **Endless Brawl** – public free-for-all that anyone can drop into. You gain XP
   for surviving and for knockouts; every level gives an upgrade point. Die and
-  you respawn with a fresh build. Bots fill the arena when few people are online.
+  you respawn with a fresh build, at the free spot farthest from the fighting.
+  Bots fill the arena when few people are online.
 - **Private Room** – create a room, send friends the invite link (`/?room=CODE`),
   optionally add bots, and play a round-based match. The platform shrinks each
   round, the last wizard standing scores, and you spend upgrade points between
@@ -16,6 +17,7 @@ Fall off and you burn. It is an original game in the "knockback arena" genre.
   each round the spell bar moves to the middle of the screen as an upgrade shop,
   and everyone can walk around and cast as a warm-up: spells shove but don't hurt.
   When the round starts, everyone is put back on their start spot at full health.
+  Once a round is decided, spells still in the air shove but no longer hurt.
 - **Tutorial** – a private, guided practice against a Training Dummy: moving, the
   camera, bolts, knockback, learning spells, Shockwave, Blink, and finishing
   someone off in the lava.
@@ -43,6 +45,7 @@ colour so you stay easy to spot.
 | Left-click / `Q` | Cinder Bolt toward cursor |
 | `W` `E` `R` `D` `F` | Seeker Wisp, Shockwave, Meteor, Blink, Mirror Ward |
 | `S` | Stop |
+| A spell key up to ¼ s before it's ready | Casts it the moment its cooldown ends |
 | `Shift`+key, `1`, `2`, or the **+** buttons | Spend an upgrade point |
 | Mouse at a screen edge, arrow keys | Pan the camera |
 | Middle-mouse drag | Grab and drag the camera |
@@ -118,7 +121,8 @@ The server listens on `$PORT` (default 3000).
 ## Layout
 
 - `shared/game.js` – authoritative simulation and spell definitions (used by server and client HUD)
-- `server.js` – HTTP static server, rooms, WebSocket protocol, 30 Hz game loop
+- `server.js` – HTTP static server, rooms, WebSocket protocol, 30 Hz game loop and snapshots
+  (terrain is only resent when it changes)
 - `public/` – browser client (no framework, no bundler)
   - `client.js` – connection, HUD, input; `camera.js` – free camera (2D and tilted 3D projection)
   - `tutorial.js` – the guided tutorial steps and their completion checks

@@ -1,6 +1,6 @@
 // Headless smoke test: bots play full matches in both modes; state must stay sane.
 import assert from 'node:assert';
-import { Game, TICK, PLAYER_R, PILLAR } from '../shared/game.js';
+import { Game, TICK, PLAYER_R, PILLAR, CAST_BUFFER } from '../shared/game.js';
 
 function sane(g) {
   for (const p of g.players.values()) {
@@ -123,4 +123,61 @@ function sane(g) {
   assert(p.alive && p.lv.shock === 1, 'tutorial respawn keeps the build');
   assert.strictEqual(p.xp, 0, 'no XP in the tutorial');
   console.log('tutorial ok');
+}
+
+// a spell pressed just before its cooldown ends is cast the moment it's ready; earlier presses are dropped
+{
+  const g = new Game('brawl', { terrain: 0 });
+  const a = g.addPlayer('a'); g.obstacles = [];
+  g.spawn(a, 0, 0);
+  g.cast(a.id, 'bolt', 300, 0);
+  assert.strictEqual(g.projs.length, 1);
+  g.cast(a.id, 'bolt', 300, 0); // far too early: ignored
+  assert.strictEqual(a.queued, null, 'early press must not queue');
+  while (a.cd.bolt > CAST_BUFFER) g.step();
+  g.cast(a.id, 'bolt', 0, 300);
+  assert(a.queued, 'press inside the buffer window should queue');
+  const before = g.projs.filter((j) => j.owner === a.id).length;
+  for (let i = 0; i < CAST_BUFFER + 1; i++) g.step();
+  assert.strictEqual(a.queued, null);
+  assert(g.projs.filter((j) => j.owner === a.id).length > before - 1 && a.cd.bolt > 0, 'queued bolt went off');
+  assert(Math.abs(a.face - Math.PI / 2) < 0.01, 'queued cast keeps its aim');
+  console.log('cast buffer ok');
+}
+
+// once a round is decided, stray bolts can't hurt the winner or hand out points
+{
+  const g = new Game('rounds', { terrain: 0 });
+  const a = g.addPlayer('a'), b = g.addPlayer('b'), c = g.addPlayer('c');
+  assert(g.start());
+  while (g.phase === 'inter') g.step();
+  g.obstacles = [];
+  g.spawn(a, -200, 0); g.spawn(b, 200, 0); g.spawn(c, 0, 400);
+  g.cast(a.id, 'bolt', 200, 0);
+  g.kill(c); g.kill(a); // b wins; a's bolt is still in the air
+  g.step();
+  assert.strictEqual(g.phase, 'end');
+  const pts = a.pts;
+  for (let i = 0; i < TICK; i++) g.step();
+  assert.strictEqual(b.hp, b.maxHp, 'no damage after the round is decided');
+  assert.strictEqual(a.pts, pts);
+  console.log('round end ok');
+}
+
+// brawl respawns keep away from the fight
+{
+  let near = 0, n = 0;
+  for (let k = 0; k < 40; k++) {
+    const g = new Game('brawl', { terrain: 0 });
+    for (let i = 0; i < 6; i++) g.addPlayer('', true);
+    const p = g.addPlayer('me');
+    for (let i = 0; i < TICK * 3; i++) g.step();
+    g.kill(p);
+    while (!p.alive) g.step();
+    const d = Math.min(...g.alive().filter((t) => t !== p).map((t) => Math.hypot(t.x - p.x, t.y - p.y)));
+    if (d < 120) near++;
+    n++;
+  }
+  assert(near <= 2, `respawned next to an enemy ${near} / ${n} times`);
+  console.log(`respawn ok: ${near} / ${n} close calls`);
 }
