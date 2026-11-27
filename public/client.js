@@ -16,7 +16,8 @@ const INTERP = 80; // ms of render delay used to smooth snapshots (they arrive e
 const TOUCH = matchMedia('(pointer: coarse) and (hover: none)');
 
 
-let ws = null, myId = 0, mode = '', code = '', host = 0, botsWanted = 0, terrain = 1;
+// ws: the socket we're playing on; pending: one still connecting / joining (at most one)
+let ws = null, pending = null, myId = 0, mode = '', code = '', host = 0, botsWanted = 0, terrain = 1;
 let roster = new Map();
 let snaps = [];            // {time, s, P: Map}
 let me = null;             // private state: pts, lv, cd
@@ -61,7 +62,7 @@ $('btnGfx').onclick = () => {
 if (gfx === '3d') loadR3d(); else applyGfx();
 
 // ---------------- menu / connection ----------------
-$('name').value = localStorage.getItem('malfred-name') || '';
+try { $('name').value = localStorage.getItem('malfred-name') || ''; } catch {}
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('code').value = urlRoom.toUpperCase();
 
@@ -128,16 +129,26 @@ function updateRotate() {
 PORTRAIT.addEventListener?.('change', updateRotate);
 $('btnPortrait').onclick = () => { portraitOk = true; updateRotate(); };
 
+// drop a connection attempt that hasn't joined yet (a second click, or leaving meanwhile)
+function cancelPending() {
+  const p = pending;
+  pending = null;
+  if (p) { p.onopen = p.onmessage = p.onclose = null; p.close(); }
+}
+
 function connect(joinMsg) {
+  cancelPending();
   wantLandscape();
   $('err').textContent = 'Connecting…';
-  localStorage.setItem('malfred-name', $('name').value);
+  try { localStorage.setItem('malfred-name', $('name').value); } catch {}
   joinMsg.name = $('name').value;
   joinMsg.skin = skin;
   const sock = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  pending = sock;
   sock.onopen = () => sock.send(JSON.stringify(joinMsg));
   sock.onmessage = (e) => onMsg(JSON.parse(e.data), sock);
   sock.onclose = () => {
+    if (pending === sock) pending = null;
     if (ws === sock) {
       ws = null; $('hud').hidden = true; $('pause').hidden = true; $('menu').style.display = ''; tut.stop();
       updateRotate(); releaseLandscape();
@@ -161,8 +172,12 @@ const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o));
 setSkin(skin);
 
 function onMsg(m, sock) {
+  if (sock !== ws && sock !== pending) { sock.close(); return; } // a stale socket: never play on it
   if (m.t === 'err') { $('err').textContent = m.m; sock.close(); return; }
   if (m.t === 'joined') {
+    if (sock !== pending) return;
+    pending = null;
+    if (ws && ws !== sock) { const old = ws; ws = null; old.close(); }
     ws = sock; myId = m.id; mode = m.mode; code = m.code;
     snaps = []; cur = null; feed = []; pendingEv = []; resetFx(); r3d?.resetFx(); r3d?.setActive(use3d()); $('feed').replaceChildren();
     $('menu').style.display = 'none'; $('hud').hidden = false; $('err').textContent = '';
@@ -236,6 +251,7 @@ $('btnResume').onclick = () => showPause(false);
 $('pause').onpointerdown = (e) => { if (e.target === $('pause')) showPause(false); };
 $('btnLeave').onclick = () => leaveGame();
 function leaveGame(switching = false) {
+  cancelPending();
   const sock = ws;
   ws = null; // so onclose doesn't report "Disconnected"
   if (sock) sock.close();

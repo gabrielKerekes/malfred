@@ -18,6 +18,12 @@ const MIME = {
 const BRAWL_MAX_HUMANS = 14;
 const BRAWL_MIN_FIGHTERS = 6;
 const ROOM_MAX = 10;
+// abuse limits: every room is simulated 30x/s on one thread, so keep their number bounded
+const MAX_ROOMS = 200;
+const MAX_CONNS_PER_IP = 16;          // open sockets at once (a LAN party fits)
+const MAX_CONNECTS_PER_MIN = 30;      // new sockets per IP per minute (a failed join closes the socket)
+const MAX_BUFFERED = 64 * 1024;       // skip snapshots for a client this far behind
+const CODE_LEN = 5;                   // ~28.6M room codes
 // MALFRED_DEV=1: every human starts with all spells at max level (for testing)
 const DEV = process.env.MALFRED_DEV === '1';
 
@@ -43,7 +49,7 @@ const rooms = new Map(); // code -> room
 function makeCode() {
   const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   let c;
-  do { c = Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join(''); } while (rooms.has(c));
+  do { c = Array.from({ length: CODE_LEN },() => A[Math.floor(Math.random() * A.length)]).join(''); } while (rooms.has(c));
   return c;
 }
 
@@ -79,17 +85,20 @@ function sendRoster(room) {
 
 function join(ws, m) {
   const name = String(m.name || '').replace(/[^\p{L}\p{N} _\-.!?]/gu, '').trim().slice(0, 14) || 'Mage';
+  // a failed join closes the socket, so guessing room codes costs a new connection per try
+  const fail = (msg) => { send(ws, { t: 'err', m: msg }); ws.close(1008); };
+  const full = rooms.size >= MAX_ROOMS;
   let room;
   if (m.mode === 'brawl') {
-    room = [...rooms.values()].find((r) => r.mode === 'brawl' && r.conns.size < BRAWL_MAX_HUMANS) || createRoom('brawl');
-  } else if (m.mode === 'create') {
-    room = createRoom('rounds');
-  } else if (m.mode === 'tutorial') {
-    room = createRoom('tutorial');
+    room = [...rooms.values()].find((r) => r.mode === 'brawl' && r.conns.size < BRAWL_MAX_HUMANS);
+    if (!room) { if (full) return fail('Server is full, try again in a moment.'); room = createRoom('brawl'); }
+  } else if (m.mode === 'create' || m.mode === 'tutorial') {
+    if (full) return fail('Server is full, try again in a moment.');
+    room = createRoom(m.mode === 'create' ? 'rounds' : 'tutorial');
   } else {
     room = rooms.get(String(m.code || '').toUpperCase().trim());
-    if (!room || room.mode !== 'rounds') return send(ws, { t: 'err', m: 'Room not found.' });
-    if (room.conns.size >= ROOM_MAX) return send(ws, { t: 'err', m: 'Room is full.' });
+    if (!room || room.mode !== 'rounds') return fail('Room not found.');
+    if (room.conns.size >= ROOM_MAX) return fail('Room is full.');
   }
   if (room.mode === 'rounds') {
     // make space for a human by dropping a bot if the room is full
@@ -157,12 +166,41 @@ function onMessage(ws, raw) {
   }
 }
 
+// Client address for the per-IP limits. On Render (which sets RENDER) traffic arrives through
+// its proxy, which appends the real address as the last X-Forwarded-For entry; anything before
+// that is client-supplied. Elsewhere the header is ignored, since anyone could set it.
+function clientIp(req) {
+  const xff = process.env.RENDER ? req.headers['x-forwarded-for'] : null;
+  if (typeof xff === 'string' && xff) return xff.split(',').pop().trim();
+  return req.socket.remoteAddress || '?';
+}
+const ips = new Map(); // ip -> { open, recent: [timestamps] }
+function admit(ip) {
+  const now = Date.now();
+  const e = ips.get(ip) || { open: 0, recent: [] };
+  e.recent = e.recent.filter((t) => now - t < 60000);
+  if (e.open >= MAX_CONNS_PER_IP || e.recent.length >= MAX_CONNECTS_PER_MIN) { ips.set(ip, e); return false; }
+  e.open++; e.recent.push(now); ips.set(ip, e);
+  return true;
+}
+function release(ip) {
+  const e = ips.get(ip);
+  if (e) e.open--;
+}
+// forget idle addresses so the map doesn't grow forever
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, e] of ips) if (e.open <= 0 && !e.recent.some((t) => now - t < 60000)) ips.delete(ip);
+}, 60000);
+
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2048 });
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const ip = clientIp(req);
+  if (!admit(ip)) { send(ws, { t: 'err', m: 'Too many connections, try again in a minute.' }); ws.close(1008); return; }
   ws.isAlive = true;
   ws.on('pong', () => { ws.isAlive = true; });
   ws.on('message', (raw) => onMessage(ws, raw));
-  ws.on('close', () => leave(ws));
+  ws.on('close', () => { release(ip); leave(ws); });
   ws.on('error', () => {});
 });
 
@@ -179,7 +217,9 @@ setInterval(() => {
     const snap = JSON.stringify(s);
     let full = null;
     for (const [ws, pid] of room.conns) {
-      if (ws.readyState !== 1) continue;
+      // a stalled client would otherwise queue 30 snapshots/s in memory until the heartbeat
+      // drops it; skip it until it catches up (it still gets terrain once it does)
+      if (ws.readyState !== 1 || ws.bufferedAmount > MAX_BUFFERED) continue;
       let body = snap;
       if (ws.obsVer !== g.obsVer) {
         full ??= `${snap.slice(0, -1)},"O":${JSON.stringify(O)}}`;
