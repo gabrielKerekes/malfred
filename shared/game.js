@@ -11,12 +11,21 @@ export const CAST_BUFFER = 8;
 // rounds: extra upgrade points between rounds for whoever has the fewest round wins
 export const COMEBACK_PTS = 1;
 
+// knockback drift: a shove decays exponentially (KB_DECAY per second), but once it slows
+// below KB_SLOW it is braked to a stop fast, so you never creep around as if on ice.
+// Every hit gets KB_COMP extra speed to make up the distance the brake cuts off, so a
+// shove still carries you exactly as far as a plain exponential decay would.
+export const KB_DECAY = 2.6;
+const KB_SLOW = 110, KB_BRAKE = 700;
+const KB_TAIL = KB_SLOW / KB_DECAY - (KB_BRAKE / KB_DECAY ** 2) * Math.log(1 + KB_DECAY * KB_SLOW / KB_BRAKE);
+const KB_COMP = KB_SLOW - KB_DECAY * KB_TAIL;
+
 // level 0 = locked. cd in seconds.
 export const SPELLS = {
   bolt: {
     key: 'Q', name: 'Cinder Bolt', max: 5, start: 1,
     desc: 'Fast bolt that damages and knocks back the first enemy hit.',
-    cd: () => 1.1, dmg: (l) => 6 + 2 * l, kb: (l) => 340 + 45 * l, speed: 640, life: 1.1, r: 10,
+    cd: () => 1.5, dmg: (l) => 6 + 2 * l, kb: (l) => 340 + 45 * l, speed: 640, life: 1.1, r: 10,
   },
   seeker: {
     key: 'W', name: 'Seeker Wisp', max: 4, start: 0,
@@ -267,7 +276,8 @@ export class Game {
     if (ownerId !== t.id) { t.lastHitBy = ownerId; t.lastHitTick = this.tick; }
     // the more hurt you are, the further you fly
     const mult = 1 + 1.6 * (1 - Math.max(0, t.hp) / t.maxHp);
-    t.vx += dx * kb * mult; t.vy += dy * kb * mult;
+    const push = kb * mult + KB_COMP;
+    t.vx += dx * push; t.vy += dy * push;
     if (t.hp <= 0) this.kill(t);
   }
 
@@ -448,7 +458,7 @@ export class Game {
     const moving = playing || this.phase === 'inter' || this.phase === 'end' || this.phase === 'over';
     const R = this.radius;
     const lavaDps = this.mode === 'brawl' ? 16 : 12 + 0.3 * (this.playT / TICK);
-    const fr = Math.exp(-2.6 * DT);
+    const fr = Math.exp(-KB_DECAY * DT);
 
     for (const p of this.players.values()) {
       if (p.bot && !p.dummy && (this.tick + p.id * 3) % 8 === 0) this.botThink(p);
@@ -475,6 +485,11 @@ export class Game {
       }
       p.x += p.vx * DT; p.y += p.vy * DT;
       p.vx *= fr; p.vy *= fr;
+      const kv = hyp(p.vx, p.vy);
+      if (kv > 0 && kv < KB_SLOW) {
+        const f = Math.max(0, kv - KB_BRAKE * DT) / kv;
+        p.vx *= f; p.vy *= f;
+      }
       this.collideTerrain(p);
       p.lava = hyp(p.x, p.y) > R;
       if (p.lava && playing) {
