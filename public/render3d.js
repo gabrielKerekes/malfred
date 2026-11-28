@@ -987,7 +987,7 @@ function updateWizards(players, roster, myId, dt, now, phase, winner) {
   }
   for (const [id, w] of wiz) if (w.seen !== now) { disposeWizard(w); wiz.delete(id); }
 }
-function disposeWizard(w) { scene.remove(w.obj); w.mat.dispose(); w.mixer.stopAllAction(); }
+function disposeWizard(w) { scene.remove(w.obj); w.mat.dispose(); w.mixer.stopAllAction(); w.mixer.uncacheRoot(w.mixer.getRoot()); }
 
 function respawn(w, p) {
   Object.assign(w, { x: p.x, y: p.y, vx: 0, vy: 0, h: 0, hp: p.hp, castT: 9, hitT: 9, flash: 0, spin: 0, dying: null, yaw: Math.atan2(Math.cos(p.face), Math.sin(p.face)) });

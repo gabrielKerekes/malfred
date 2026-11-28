@@ -2,6 +2,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { Game, TICK, SKIN_IDS } from './shared/game.js';
@@ -24,6 +25,7 @@ const MAX_CONNS_PER_IP = 16;          // open sockets at once (a LAN party fits)
 const MAX_CONNECTS_PER_MIN = 30;      // new sockets per IP per minute (a failed join closes the socket)
 const MAX_BUFFERED = 64 * 1024;       // skip snapshots for a client this far behind
 const CODE_LEN = 5;                   // ~28.6M room codes
+const ROSTER_MIN_TICKS = 6;           // at most ~5 roster broadcasts a second per room
 // MALFRED_DEV=1: every human starts with all spells at max level (for testing)
 const DEV = process.env.MALFRED_DEV === '1';
 
@@ -37,12 +39,39 @@ const server = http.createServer((req, res) => {
   const base = path.join(ROOT, shared ? 'shared' : 'public');
   const file = path.normalize(path.join(base, shared ? p.slice('/shared'.length) : p));
   if (!file.startsWith(base + path.sep) || !MIME[path.extname(file)]) { res.writeHead(404); res.end('not found'); return; }
-  fs.readFile(file, (err, data) => {
-    if (err) { res.writeHead(404); res.end('not found'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)], 'Cache-Control': 'no-cache' });
-    res.end(data);
+  loadStatic(file).then((f) => {
+    if (!f) { res.writeHead(404); res.end('not found'); return; }
+    // vendored three.js only changes with a version bump; everything else revalidates
+    // each load (a 304 via the ETag), so a deploy is picked up straight away
+    const headers = {
+      'Content-Type': MIME[path.extname(file)], ETag: f.etag, Vary: 'Accept-Encoding',
+      'Cache-Control': p.startsWith('/vendor/') ? 'public, max-age=604800' : 'no-cache',
+    };
+    if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, headers); res.end(); return; }
+    const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    if (gz) headers['Content-Encoding'] = 'gzip';
+    res.writeHead(200, headers);
+    res.end(gz ? f.gz : f.raw);
   });
 });
+
+// Static files are read once and kept in memory (gzipped too, for text); a changed mtime or
+// size reloads them. The whole public folder is a few MB.
+const COMPRESS = new Set(['.html', '.js', '.css', '.svg', '.json', '.webmanifest', '.gltf']);
+const fileCache = new Map(); // path -> { mtimeMs, size, raw, gz, etag }
+async function loadStatic(file) {
+  try {
+    const st = await fs.promises.stat(file);
+    if (!st.isFile()) return null;
+    const c = fileCache.get(file);
+    if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c;
+    const raw = await fs.promises.readFile(file);
+    const gz = COMPRESS.has(path.extname(file)) ? zlib.gzipSync(raw) : null;
+    const f = { mtimeMs: st.mtimeMs, size: st.size, raw, gz, etag: `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"` };
+    fileCache.set(file, f);
+    return f;
+  } catch { return null; }
+}
 
 const rooms = new Map(); // code -> room
 
@@ -63,8 +92,12 @@ function createRoom(mode) {
   return room;
 }
 
+// Private rooms only add or drop bots in the lobby and the countdown (the tick loop catches
+// up then), so nobody vanishes mid-fight or from under a winner banner. The room may briefly
+// hold more than ROOM_MAX wizards: humans who join mid-round sit it out anyway.
+const botsSettable = (room) => room.mode !== 'rounds' || room.game.phase === 'lobby' || room.game.phase === 'inter';
 function syncBots(room) {
-  if (room.mode === 'tutorial') return;
+  if (room.mode === 'tutorial' || !botsSettable(room)) return;
   const g = room.game;
   const bots = [...g.players.values()].filter((p) => p.bot);
   const humans = g.players.size - bots.length;
@@ -100,14 +133,7 @@ function join(ws, m) {
     if (!room || room.mode !== 'rounds') return fail('Room not found.');
     if (room.conns.size >= ROOM_MAX) return fail('Room is full.');
   }
-  if (room.mode === 'rounds') {
-    // make space for a human by dropping a bot if the room is full
-    const g = room.game;
-    if (g.players.size >= ROOM_MAX) {
-      const b = [...g.players.values()].find((p) => p.bot);
-      if (b) g.removePlayer(b.id);
-    }
-  }
+  // in a full private room, syncBots below drops a bot to make space (after the round, if one is on)
   const p = room.game.addPlayer(name, false, typeof m.skin === 'string' ? m.skin : '');
   ws.room = room; ws.pid = p.id; ws.obsVer = -1;
   room.conns.set(ws, p.id);
@@ -160,7 +186,7 @@ function onMessage(ws, raw) {
     case 'skin':
       if (typeof m.s === 'string' && SKIN_IDS.includes(m.s)) {
         const p = g.players.get(id);
-        if (p) { p.skin = m.s; g.dirty = true; }
+        if (p && p.skin !== m.s) { p.skin = m.s; g.dirty = true; } // roster sends are throttled in the tick loop
       }
       break;
   }
@@ -227,7 +253,10 @@ setInterval(() => {
       }
       ws.send(`{"t":"s","s":${body},"me":${JSON.stringify(g.priv(pid))}}`);
     }
-    if (g.dirty) sendRoster(room);
+    if (room.mode === 'rounds') syncBots(room); // applies bot changes held back during a round
+    // changes pile up into one roster message at most every ROSTER_MIN_TICKS, however
+    // often a client triggers them (joins and leaves still send theirs straight away)
+    if (g.dirty && g.tick - (room.rosterTick ?? -1e9) >= ROSTER_MIN_TICKS) { sendRoster(room); room.rosterTick = g.tick; }
   }
 }, 1000 / TICK);
 

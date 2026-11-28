@@ -200,3 +200,20 @@ function sane(g) {
   assert.deepStrictEqual([a.pts, b.pts, c.pts], [2, 2, 2], 'no bonus when everyone is level');
   console.log('comeback ok');
 }
+
+// rounds: whoever joins during the countdown plays the coming round, so the two original
+// fighters leaving mid-countdown can't leave a one-wizard round behind
+{
+  const g = new Game('rounds');
+  const a = g.addPlayer('a'), b = g.addPlayer('b');
+  assert(g.start());
+  const c = g.addPlayer('c'), d = g.addPlayer('d');
+  assert(g.spawnSlots.has(c.id) && c.alive, 'countdown joiner warms up with a start spot');
+  g.removePlayer(a.id); g.removePlayer(b.id);
+  while (g.phase === 'inter') g.step();
+  assert.strictEqual(g.phase, 'play');
+  assert(c.alive && d.alive, 'both countdown joiners fight the round');
+  for (let i = 0; i < TICK; i++) g.step();
+  assert.strictEqual(g.phase, 'play', 'round must not end straight away');
+  console.log('countdown join ok');
+}

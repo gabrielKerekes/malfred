@@ -125,7 +125,11 @@ export class Game {
     this.resetBuild(p);
     this.players.set(id, p);
     if (this.mode === 'brawl') this.spawn(p);
-    else if (this.phase === 'inter') this.spawn(p); // joined mid-countdown: warm up, play next round
+    else if (this.phase === 'inter') {
+      // joined mid-countdown: warm up, and the spot they appear on is their start for the coming round
+      this.spawn(p);
+      this.spawnSlots.set(id, [p.x, p.y, Math.atan2(-p.y, -p.x)]);
+    }
     this.dirty = true;
     return p;
   }
@@ -396,7 +400,7 @@ export class Game {
     this.projs = []; this.zones = [];
     for (const p of this.players.values()) {
       if (this.spawnSlots.has(p.id)) this.toSlot(p);
-      else { p.alive = false; p.tx = p.ty = null; } // joined during the countdown: sits this one out
+      else { p.alive = false; p.tx = p.ty = null; } // safety net: no start spot, sits this one out
     }
     this.dirty = true;
   }
